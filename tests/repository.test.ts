@@ -33,6 +33,32 @@ test("root .gitignore excludes the cache and model files", () => {
   }
 });
 
+function isIgnored(path: string) {
+  try {
+    git("check-ignore", "--no-index", "-q", path);
+    return true;
+  } catch {
+    return false; // exit status 1: not ignored
+  }
+}
+
+test(".gitignore keeps native libraries and bench output out, but only where they are built", () => {
+  for (const path of [
+    "android/app/src/main/jniLibs/arm64-v8a/libtinyasr.so",
+    "android/app/build/intermediates/libtinyasr_jni.so",
+    "android/app/probe.a",
+    "android/app/bench/out/run.jsonl",
+    cache + "android/work/target/libtinyasr.so",
+    cache + "android/work/target/libtinyasr.a",
+  ]) {
+    expect([path, isIgnored(path)]).toEqual([path, true]);
+  }
+  // A .so, .a or .jsonl elsewhere (test data, fixtures) is no longer hidden from git.
+  for (const path of ["probe.so", "windows/probe.so", "tests/fixtures/probe.jsonl", "protocol/vectors.jsonl", "docs/probe.a"]) {
+    expect([path, isIgnored(path)]).toEqual([path, false]);
+  }
+});
+
 test("tracked files contain no models or local Windows paths", () => {
   for (const name of git("ls-files", "-z").split("\0")) {
     if (!name) continue;

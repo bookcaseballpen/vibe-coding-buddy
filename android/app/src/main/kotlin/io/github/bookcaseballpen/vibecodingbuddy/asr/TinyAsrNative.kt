@@ -26,5 +26,6 @@ internal object TinyAsrNative {
     @JvmStatic external fun speechSamples(lid: Long, pcm: FloatArray): Long
     @JvmStatic external fun detect(lid: Long, pcm: FloatArray, candidates: String, pOut: FloatArray): String?
 
-    @JvmStatic external fun transcribe(models: Long, lang: String, beam: Int, pcm: FloatArray, errOut: Array<String?>): Array<String>?
+    /** The pieces tinyasr_file_next gave (JSON arrays), UTF-8, each followed by '\n'; null with errOut[0] on failure. */
+    @JvmStatic external fun transcribe(models: Long, lang: String, beam: Int, pcm: FloatArray, errOut: Array<String?>): ByteArray?
 }

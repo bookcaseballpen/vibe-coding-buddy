@@ -61,8 +61,10 @@ third_party/tinyasr/cache/
 *.wav
 __pycache__/
 
-# TinyASR native libraries (built by scripts/tinyasr_android_build.py) and benchmark output
-*.so
-*.a
+# TinyASR native libraries (built by scripts/tinyasr_android_build.py) and benchmark output. Scoped to android/ so a
+# .so, .a or .jsonl elsewhere in the repo (test data, fixtures) is not silently ignored; third_party/tinyasr/cache/
+# (toolchain, sources, build output) is ignored as a whole above.
+android/**/*.so
+android/**/*.a
+android/**/*.jsonl
 android/app/src/main/jniLibs/
-*.jsonl

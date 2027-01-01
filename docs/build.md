@@ -74,7 +74,7 @@ Rust 的三个哈希取自 `https://static.rust-lang.org/dist/2026-12-24/channel
 - **可复现**：在两个不同目录各构建一次，`libtinyasr.so` 逐字节相同，其 SHA-256 固定在脚本 `LIB_SHA256`（`2f97de5e…`）；构建结果不同就拒绝。JNI 封装是本仓库的源码，只打印哈希。
 - `fetch` 之后，没有网络也能随时 `build`。缓存里保留了校验过的压缩包（`downloads/`），解包失败不必重新下载。
 
-真机测试做法和结果见 [docs/benchmarks/2027-01-mi11lite.md](benchmarks/2027-01-mi11lite.md)。
+真机测试做法和结果见 [docs/benchmarks/2027-01-mi11lite.md](benchmarks/2027-01-mi11lite.md)（加载、线程、内存）和 [docs/benchmarks/2027-01-mi11lite-pipeline.md](benchmarks/2027-01-mi11lite-pipeline.md)（选语种、单模型、拼词、拦截）。`scripts/tinyasr_bench_summary.py` 把手机上拉下来的 `.jsonl` 汇总成表。
 
 ## Windows
 

@@ -26,8 +26,9 @@ object BenchText {
                 "[${o.optString("config")}] ${o.optString("clip")} ${o.optString("lang")} " +
                     "${o.optLong("totalMs")} ms / ${o.optLong("audioMs")} ms · $text"
             }
-            "load" -> "[${o.optString("config")}] load ${o.optString("kind")}: ${o.optLong("totalMs")} ms " +
-                "(lid ${o.optLong("lidMs")}, zh ${o.optLong("zhMs")}, en ${o.optLong("enMs")})"
+            "load" -> "[${o.optString("config")}] load ${o.optString("kind")}: tinylid+VAD ${o.optLong("lidMs")} ms"
+            "switch" -> "[${o.optString("config")}] switch to ${o.optString("to")}: ${o.optLong("ms")} ms"
+            "dual" -> "[${o.optString("config")}] ${o.optString("clip")} ${o.optString("model")} model: ${o.optString("text")}"
             "error" -> "error: ${o.optString("message")}"
             else -> "${o.optString("type")}: " + o.keys().asSequence()
                 .filter { it != "type" && it != "t" }.joinToString(", ") { "$it=${o.opt(it)}" }

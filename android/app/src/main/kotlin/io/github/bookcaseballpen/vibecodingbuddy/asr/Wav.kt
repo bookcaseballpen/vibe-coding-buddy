@@ -18,8 +18,10 @@ object Wav {
             val id = String(bytes, pos, 4, Charsets.US_ASCII)
             val size = b.getInt(pos + 4)
             val body = pos + 8
-            if (size < 0 || body + size > bytes.size) throw FormatException("chunk $id runs past the end")
+            // Compared as a remainder: body + size overflows for a size near Int.MAX_VALUE and would pass.
+            if (size < 0 || size > bytes.size - body) throw FormatException("chunk $id runs past the end")
             if (id == "fmt ") {
+                if (size < 16) throw FormatException("fmt chunk is $size bytes, need 16")
                 val format = b.getShort(body).toInt() and 0xffff
                 val channels = b.getShort(body + 2).toInt()
                 val rate = b.getInt(body + 4)

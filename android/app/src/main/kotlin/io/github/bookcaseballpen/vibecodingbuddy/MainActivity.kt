@@ -7,11 +7,14 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import io.github.bookcaseballpen.vibecodingbuddy.asr.AsrBench
+import io.github.bookcaseballpen.vibecodingbuddy.asr.AsrSettingsStore
 
 /**
- * For now the app is the TinyASR debug screen (task F-3): it runs [AsrBench] over clips pushed with adb and shows
- * each reading. Start it from adb with `--es bench 2b,4` (thread settings), `--ei loop 20` (the temperature run) and
- * `--ez hold true` (keep the models loaded afterwards, for `dumpsys meminfo`), or with the button.
+ * For now the app is the TinyASR debug screen (tasks F-3, F-4): it runs [AsrBench] over clips pushed with adb and
+ * shows each reading. Start it from adb with `--es bench 2b,4` (thread settings), `--ei loop 20` (the temperature
+ * run), `--ez hold true` (keep the models loaded afterwards, for `dumpsys meminfo`), `--ez dual true` (also read
+ * every clip with both models), `--ez shuffle true` (clips in a fixed shuffled order) and `--ei switches 6` (time
+ * model switches), or with the button (the default 2 threads, pinned to the big cores).
  */
 class MainActivity : ComponentActivity() {
     private val lines = mutableStateListOf<String>()
@@ -27,7 +30,10 @@ class MainActivity : ComponentActivity() {
                 clips = bench.clips().size,
                 running = running.value,
                 lines = lines,
-                onRun = { start(DEFAULT_CONFIGS, loop = 0, hold = false) },
+                onRun = {
+                    val s = AsrSettingsStore(applicationContext).load()
+                    start(AsrBench.Config(s.threads, s.pinBigCores).toString(), AsrBench.Options())
+                },
             )
         }
         handle(intent)
@@ -40,18 +46,25 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent?) {
         val configs = intent?.getStringExtra(EXTRA_BENCH) ?: return
-        start(configs, intent.getIntExtra(EXTRA_LOOP, 0), intent.getBooleanExtra(EXTRA_HOLD, false))
+        val options = AsrBench.Options(
+            loop = intent.getIntExtra(EXTRA_LOOP, 0),
+            hold = intent.getBooleanExtra(EXTRA_HOLD, false),
+            dual = intent.getBooleanExtra(EXTRA_DUAL, false),
+            shuffle = intent.getBooleanExtra(EXTRA_SHUFFLE, false),
+            switches = intent.getIntExtra(EXTRA_SWITCHES, 0),
+        )
+        start(configs, options)
     }
 
-    private fun start(configs: String, loop: Int, hold: Boolean) {
+    private fun start(configs: String, options: AsrBench.Options) {
         if (running.value) return
         val parsed = configs.split(',').mapNotNull { AsrBench.Config.parse(it) }.ifEmpty { return }
         running.value = true
         lines.clear()
-        // One thread makes every TinyASR call of a run (the library's threads start from it and keep its affinity).
+        // The bench thread only waits: AsrWorker runs every TinyASR call on its own pinned thread.
         worker = Thread({
             try {
-                bench.run(parsed, loop, hold, if (loop > 0) "loop" else "bench")
+                bench.run(parsed, options, if (options.loop > 0) "loop" else "bench")
             } finally {
                 runOnUiThread { running.value = false }
             }
@@ -68,6 +81,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_BENCH = "bench"
         const val EXTRA_LOOP = "loop"
         const val EXTRA_HOLD = "hold"
-        const val DEFAULT_CONFIGS = "2b,4"
+        const val EXTRA_DUAL = "dual"
+        const val EXTRA_SHUFFLE = "shuffle"
+        const val EXTRA_SWITCHES = "switches"
     }
 }

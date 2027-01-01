@@ -23,6 +23,13 @@ class BenchScreenTest {
     }
 
     @Test
+    fun summarizesLoadSwitchAndDualEvents() {
+        assertEquals("[2b] load warm: tinylid+VAD 55 ms", BenchText.summary("""{"type":"load","config":"2b","kind":"warm","lidMs":55}"""))
+        assertEquals("[2b] switch to en: 340 ms", BenchText.summary("""{"type":"switch","config":"2b","to":"en","ms":340}"""))
+        assertEquals("[2b] en-01.wav zh model: 好", BenchText.summary("""{"type":"dual","config":"2b","clip":"en-01.wav","model":"zh","text":"好"}"""))
+    }
+
+    @Test
     fun parsesThreadConfigs() {
         assertEquals(AsrBench.Config(2, true), AsrBench.Config.parse("2b"))
         assertEquals(AsrBench.Config(4, false), AsrBench.Config.parse(" 4 "))
