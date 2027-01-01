@@ -2,6 +2,23 @@
 
 以下命令从仓库根目录运行。首次构建 Android 时需要联网下载插件和依赖。两端空壳都可以单独构建，无需准备语音模型。
 
+## 运行测试
+
+在仓库根目录运行以下命令。需要 Python 3 和 Git，测试全程离线。
+
+```powershell
+bun run test
+```
+
+不用 Bun 时，依次运行以下两条命令。
+
+```powershell
+python -I scripts/test_tinyasr_fetch.py
+python -I scripts/test_repository.py
+```
+
+合并时还会运行 `bun run typecheck`，快速检查两份 JSON 清单。对应的 Python 命令是 `python -I scripts/check_manifests.py`。
+
 ## Android
 
 准备 JDK 17 或 21、Android SDK Platform 36、Build Tools 36.0.0 和 Platform Tools。设置 `JAVA_HOME` 和 `ANDROID_HOME`，把 Platform Tools 加入 PATH。无需另装 Gradle：仓库自带 Gradle wrapper（`android/gradlew`、`android/gradlew.bat`，固定 Gradle 9.8.1 并校验发行包 SHA-256），首次运行会自动下载。
