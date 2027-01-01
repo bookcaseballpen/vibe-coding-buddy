@@ -17,7 +17,8 @@ def git(*args):
 class RepositoryTest(unittest.TestCase):
     def test_apache_license(self):
         license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
-        self.assertRegex(license_text, r"^\s*Apache License\s+Version 2\.0\b")
+        self.assertRegex(license_text, r"^\s*Apache License\s+Version 2\.0, January 2004\b")
+        self.assertIn("http://www.apache.org/licenses/", license_text)
         self.assertIn("www.apache.org/licenses/LICENSE-2.0", license_text)
 
     def test_build_guide(self):
