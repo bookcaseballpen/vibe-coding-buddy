@@ -4,20 +4,13 @@
 
 ## 运行测试
 
-在仓库根目录运行以下命令。需要 Python 3 和 Git，测试全程离线。
+在仓库根目录运行以下命令。需要 Bun 和 Git，测试全程离线。
 
 ```powershell
-bun run test
+bun test
 ```
 
-不用 Bun 时，依次运行以下两条命令。
-
-```powershell
-python -I scripts/test_tinyasr_fetch.py
-python -I scripts/test_repository.py
-```
-
-合并时还会运行 `bun run typecheck`，快速检查两份 JSON 清单。对应的 Python 命令是 `python -I scripts/check_manifests.py`。
+仓库检查包括许可证、构建指南链接、Git 忽略规则、跟踪文件和 TinyASR 清单。下载脚本测试另需 Python 3。找不到 Python 3 时，测试会显示跳过原因。
 
 ## Android
 
