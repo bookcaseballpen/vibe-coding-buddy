@@ -10,43 +10,59 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.Random
 
 /**
- * The debug benchmark (task F-3, docs/benchmarks/2027-01-mi11lite.md): fixed 16 kHz WAV clips in
- * files/bench/clips (each `name.wav` with its reference text in `name.txt`, pushed with adb, never in the APK),
- * the models in files/models. For each thread setting it loads the models (the first time twice: cold, then warm),
- * then per clip runs what the desktop helper runs: Silero VAD speech, tinylid between zh and en, that one model over
- * the whole clip with beam 4. Every event is one JSON line in files/bench/out and in logcat (tag VcbAsr).
- * Clip texts are the fixed test sentences, no user speech.
+ * The debug benchmark (tasks F-3 and F-4, docs/benchmarks): fixed 16 kHz WAV clips in files/bench/clips (each
+ * `name.wav` with its reference text in `name.txt`, pushed with adb, never in the APK), the models in files/models.
+ * For each thread setting it opens [AsrWorker] (the first time twice: cold, then warm) and runs every clip through
+ * [Recognizer], the pipeline the app uses: VAD, tinylid between zh and en, only the chosen model loaded, whole-clip
+ * beam 4, joining, fix-ups, gate. Optionally it then reads every clip with both models (`dual`, to see whether a
+ * low-confidence choice was wrong and what a second reading would win) and times model switches. Every event is one
+ * JSON line in files/bench/out and in logcat (tag VcbAsr). Clip texts are fixed test sentences, no user speech.
  */
 class AsrBench(private val context: Context, private val report: (String) -> Unit) {
     /** `2b`: 2 threads, calling thread pinned to the big cores; `4`: 4 threads on every core. */
     data class Config(val threads: Int, val pinBig: Boolean) {
         override fun toString() = "$threads${if (pinBig) "b" else ""}"
 
+        fun settings() = AsrSettings(threads, pinBig)
+
         companion object {
             fun parse(s: String): Config? {
                 val t = s.trim()
                 val n = t.removeSuffix("b").toIntOrNull() ?: return null
-                return if (n in 1..8) Config(n, t.endsWith("b")) else null
+                return if (n in 1..AsrSettings.MAX_THREADS) Config(n, t.endsWith("b")) else null
             }
         }
     }
+
+    /** What to run besides the plain pass over the clips; see [run]. */
+    data class Options(
+        val loop: Int = 0,
+        val hold: Boolean = false,
+        val dual: Boolean = false,
+        val shuffle: Boolean = false,
+        val switches: Int = 0,
+    )
 
     val modelsDir = File(context.filesDir, "models")
     val clipsDir = File(context.filesDir, "bench/clips")
     private val outDir = File(context.filesDir, "bench/out")
 
-    /** The loaded models kept after a run with `hold`, for `dumpsys meminfo`; freed by [releaseHeld]. */
-    private var held: TinyAsr? = null
+    /** The worker kept after a run with `hold`, models loaded, for `dumpsys meminfo`; freed by [releaseHeld]. */
+    private var held: AsrWorker? = null
 
     fun clips(): List<File> = clipsDir.listFiles { f -> f.name.endsWith(".wav") }?.sortedBy { it.name } ?: emptyList()
 
     /**
-     * Runs the benchmark on the calling thread (it must be the only thread calling TinyASR). `loop` > 0 runs that many
-     * readings cycling over the clips with the first config only (the temperature run) instead of each clip once per config.
+     * Runs the benchmark on the calling thread (which only waits: TinyASR runs on the worker's thread). `loop` > 0
+     * runs that many readings cycling over the clips with the first config only (the temperature run) instead of each
+     * clip once per config. `shuffle` reads the clips in a fixed pseudo-random order (so the language changes often).
+     * `dual` adds, after the pass, a reading of every clip by each model. `switches` > 0 then loads the two models
+     * alternately that many times and times each load.
      */
-    fun run(configs: List<Config>, loop: Int, hold: Boolean, label: String) {
+    fun run(configs: List<Config>, options: Options, label: String) {
         releaseHeld()
         outDir.mkdirs()
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
@@ -57,28 +73,28 @@ class AsrBench(private val context: Context, private val report: (String) -> Uni
             Log.i(TAG, line)
             report(line)
         }
-        val clips = clips()
-        emit(event("start").put("label", label).put("configs", configs.joinToString(",")).put("loop", loop)
-            .put("clips", clips.size).put("batteryTempC", batteryTempC()).put("vmHwmKb", procStatusKb("VmHWM")))
+        var clips = clips()
+        if (options.shuffle) clips = clips.shuffled(Random(SHUFFLE_SEED))
+        emit(event("start").put("label", label).put("configs", configs.joinToString(",")).put("loop", options.loop)
+            .put("clips", clips.size).put("dual", options.dual).put("shuffle", options.shuffle)
+            .put("batteryTempC", batteryTempC()).put("vmHwmKb", procStatusKb("VmHWM")))
         try {
-            val runConfigs = if (loop > 0) configs.take(1) else configs
+            val runConfigs = if (options.loop > 0) configs.take(1) else configs
             for ((index, config) in runConfigs.withIndex()) {
-                var asr = load(config, if (index == 0) "cold" else "warm", ::emit)
+                var worker = open(config, if (index == 0) "cold" else "warm", ::emit)
                 if (index == 0) {
-                    asr.release()
-                    asr = load(config, "warm", ::emit)
+                    worker.close()
+                    worker = open(config, "warm", ::emit)
                 }
                 try {
-                    val order = if (loop > 0) List(loop) { clips[it % clips.size] } else clips
-                    for ((i, clip) in order.withIndex()) emit(readClip(asr, clip, config, i))
+                    val order = if (options.loop > 0) List(options.loop) { clips[it % clips.size] } else clips
+                    for ((i, clip) in order.withIndex()) emit(readClip(worker, clip, config, i))
                     emit(event("config-done").put("config", config.toString()).put("vmHwmKb", procStatusKb("VmHWM"))
                         .put("vmRssKb", procStatusKb("VmRSS")).put("batteryTempC", batteryTempC()))
+                    if (options.dual && options.loop == 0) dualPass(worker, clips, config, ::emit)
+                    if (options.switches > 0 && options.loop == 0) switchPass(worker, config, options.switches, ::emit)
                 } finally {
-                    if (hold && index == runConfigs.lastIndex) {
-                        held = asr
-                    } else {
-                        asr.release()
-                    }
+                    if (options.hold && index == runConfigs.lastIndex) held = worker else worker.close()
                 }
             }
         } catch (e: Exception) {
@@ -89,43 +105,60 @@ class AsrBench(private val context: Context, private val report: (String) -> Uni
     }
 
     fun releaseHeld() {
-        held?.release()
+        held?.close()
         held = null
     }
 
-    private fun load(config: Config, kind: String, emit: (JSONObject) -> Unit): TinyAsr {
-        val asr = TinyAsr.load(modelsDir, config.threads, config.pinBig)
-        emit(event("load").put("config", config.toString()).put("kind", kind).put("lidMs", asr.loadMs.lidMs)
-            .put("zhMs", asr.loadMs.zhMs).put("enMs", asr.loadMs.enMs).put("totalMs", asr.loadMs.totalMs)
-            .put("zhCode", asr.zhCode).put("enCode", asr.enCode).put("vmRssKb", procStatusKb("VmRSS")))
-        return asr
+    private fun open(config: Config, kind: String, emit: (JSONObject) -> Unit): AsrWorker {
+        val worker = AsrWorker.open(modelsDir, config.settings())
+        emit(event("load").put("config", config.toString()).put("kind", kind).put("lidMs", worker.lidLoadMs)
+            .put("vmRssKb", procStatusKb("VmRSS")))
+        return worker
     }
 
-    private fun readClip(asr: TinyAsr, clip: File, config: Config, index: Int): JSONObject {
+    private fun readClip(worker: AsrWorker, clip: File, config: Config, index: Int): JSONObject {
         val pcm = Wav.samples(clip.readBytes())
         val audioMs = pcm.size * 1000L / SpeechRules.SAMPLE_RATE
-        val reference = File(clip.path.removeSuffix(".wav") + ".txt").takeIf { it.isFile }?.readText()?.trim() ?: ""
-        val t0 = System.nanoTime()
-        val det = asr.detect(pcm)
-        var text: String? = null
-        var decodeMs = 0L
-        val chosen = SpeechRules.model(det.language)
-        if (det.language != null && det.speechMs >= SpeechRules.MIN_SPEECH_MS) {
-            val t1 = System.nanoTime()
-            text = asr.read(pcm, chosen)
-            decodeMs = (System.nanoTime() - t1) / 1_000_000
-        }
-        val totalMs = (System.nanoTime() - t0) / 1_000_000
-        val gate = SpeechRules.gate(det.speechMs, text)
+        val reference = referenceOf(clip)
+        val r = worker.recognize(pcm)
+        val t = r.timings
         return event("clip").put("config", config.toString()).put("i", index).put("clip", clip.name)
-            .put("audioMs", audioMs).put("speechMs", det.speechMs).put("lang", det.language ?: "")
-            .put("p", det.probability.toDouble()).put("model", if (text == null) "" else chosen)
-            .put("vadMs", det.speechMsTook).put("lidMs", det.detectMsTook).put("decodeMs", decodeMs)
-            .put("totalMs", totalMs).put("rtf", if (audioMs > 0) totalMs.toDouble() / audioMs else 0.0)
-            .put("gate", gate ?: "").put("text", text ?: "").put("ref", reference)
-            .put("err", if (reference.isEmpty()) JSONObject.NULL else TextScore.errorRate(reference, if (gate == null) text ?: "" else ""))
-            .put("batteryTempC", batteryTempC())
+            .put("audioMs", audioMs).put("speechMs", r.speechMs).put("lang", r.language ?: "")
+            .put("p", r.probability.toDouble()).put("low", r.lowConfidence).put("fallback", r.fallback).put("model", r.model ?: "")
+            .put("vadMs", t.vadMs).put("lidMs", t.detectMs).put("loadMs", t.loadMs).put("decodeMs", t.decodeMs)
+            .put("totalMs", t.totalMs).put("rtf", if (audioMs > 0) t.totalMs.toDouble() / audioMs else 0.0)
+            .put("gate", r.blocked ?: "").put("text", r.text ?: "").put("ref", reference)
+            .put("err", if (reference.isEmpty()) JSONObject.NULL else TextScore.errorRate(reference, r.text ?: ""))
+            .put("vmRssKb", procStatusKb("VmRSS")).put("batteryTempC", batteryTempC())
     }
+
+    /** Every clip read by the zh model, then by the en model (so each is loaded once), whatever tinylid chose. */
+    private fun dualPass(worker: AsrWorker, clips: List<File>, config: Config, emit: (JSONObject) -> Unit) {
+        for (language in listOf("zh", "en")) {
+            for (clip in clips) {
+                val pcm = Wav.samples(clip.readBytes())
+                val (text, loadMs, decodeMs) = worker.call { it.readWith(pcm, language) }
+                val reference = referenceOf(clip)
+                emit(event("dual").put("config", config.toString()).put("clip", clip.name).put("model", language)
+                    .put("loadMs", loadMs).put("decodeMs", decodeMs).put("text", text).put("ref", reference)
+                    .put("err", if (reference.isEmpty()) JSONObject.NULL else TextScore.errorRate(reference, text)))
+            }
+        }
+    }
+
+    /** Loads zh and en alternately `count` times: what replacing the one loaded model costs, and the memory after. */
+    private fun switchPass(worker: AsrWorker, config: Config, count: Int, emit: (JSONObject) -> Unit) {
+        for (i in 0 until count) {
+            // Always the model that is not loaded now, so every pass really replaces one.
+            val language = worker.call { if (it.loadedLanguage == "zh") "en" else "zh" }
+            val (_, loadMs, _) = worker.call { it.readWith(ShortSilence, language) }
+            emit(event("switch").put("config", config.toString()).put("i", i).put("to", language).put("ms", loadMs)
+                .put("vmRssKb", procStatusKb("VmRSS")).put("vmHwmKb", procStatusKb("VmHWM")))
+        }
+    }
+
+    private fun referenceOf(clip: File): String =
+        File(clip.path.removeSuffix(".wav") + ".txt").takeIf { it.isFile }?.readText()?.trim() ?: ""
 
     private fun event(type: String) = JSONObject().put("type", type).put("t", System.currentTimeMillis())
 
@@ -137,6 +170,10 @@ class AsrBench(private val context: Context, private val report: (String) -> Uni
 
     companion object {
         const val TAG = "VcbAsr"
+        const val SHUFFLE_SEED = 42L
+
+        /** 0.1 s of silence: what the switch pass reads, so the timed part is the model load plus a trivial decode. */
+        private val ShortSilence = FloatArray(1600)
 
         /** A field of /proc/self/status in kB (VmHWM: the process's peak resident memory), -1 when unreadable. */
         fun procStatusKb(field: String): Long = runCatching {

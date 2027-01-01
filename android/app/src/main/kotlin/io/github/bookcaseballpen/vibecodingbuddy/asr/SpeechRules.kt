@@ -14,6 +14,12 @@ object SpeechRules {
     /** Less speech than this (Silero VAD's, padding included) isn't somebody speaking (the desktop's MinSpeechMs). */
     const val MIN_SPEECH_MS = 250
 
+    /**
+     * A language choice with a probability under this is marked low-confidence (Recognition.lowConfidence). It only
+     * marks: no second decoding is tried (docs/benchmarks/2027-01-mi11lite.md explains the measurement and decision).
+     */
+    const val LOW_CONFIDENCE = 0.5f
+
     const val SAMPLE_RATE = 16_000
 
     /** The model's code for a language: `language` itself, else its first variant ("zh-Hans" for "zh", never Hant). */
@@ -46,9 +52,13 @@ object SpeechRules {
         return sb.toString().trim()
     }
 
-    /** Why a reading is not sent: "no-speech", "no-words", or null when it is. */
+    /**
+     * Why a reading is not sent: "no-speech" (VAD heard under [MIN_SPEECH_MS], or nothing was read), "empty" (the
+     * reading is blank), "no-words" (punctuation or symbols only, no letter or digit), or null when it is sent.
+     */
     fun gate(speechMs: Int, text: String?): String? = when {
         speechMs < MIN_SPEECH_MS || text == null -> "no-speech"
+        text.isBlank() -> "empty"
         text.none { it.isLetterOrDigit() } -> "no-words"
         else -> null
     }

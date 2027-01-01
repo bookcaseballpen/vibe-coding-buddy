@@ -18,6 +18,7 @@
 static void set_err(JNIEnv *env, jobjectArray errOut, const char *msg) {
     if (errOut == NULL || (*env)->GetArrayLength(env, errOut) < 1) return;
     jstring s = (*env)->NewStringUTF(env, msg);
+    if (s == NULL) return; // OutOfMemoryError pending: no more JNI calls
     (*env)->SetObjectArrayElement(env, errOut, 0, s);
     (*env)->DeleteLocalRef(env, s);
 }
@@ -96,7 +97,12 @@ JNIEXPORT jint JNICALL FN(unpin)(JNIEnv *env, jclass cls) {
 JNIEXPORT jlong JNICALL FN(loadAsr)(JNIEnv *env, jclass cls, jstring asrPath, jstring vadPath, jobjectArray errOut) {
     (void)cls;
     const char *asr = (*env)->GetStringUTFChars(env, asrPath, NULL);
+    if (asr == NULL) return 0; // OutOfMemoryError pending
     const char *vad = (*env)->GetStringUTFChars(env, vadPath, NULL);
+    if (vad == NULL) {
+        (*env)->ReleaseStringUTFChars(env, asrPath, asr);
+        return 0;
+    }
     char err[512] = {0};
     tinyasr_models *m = tinyasr_load_file(asr, vad, err, sizeof err);
     (*env)->ReleaseStringUTFChars(env, asrPath, asr);
@@ -121,11 +127,15 @@ JNIEXPORT jobjectArray JNICALL FN(langs)(JNIEnv *env, jclass cls, jlong handle) 
     (void)cls;
     const tinyasr_models *m = (const tinyasr_models *)(intptr_t)handle;
     uint32_t n = tinyasr_lang_count(m);
-    jobjectArray out = (*env)->NewObjectArray(env, (jsize)n, (*env)->FindClass(env, "java/lang/String"), NULL);
+    jclass string = (*env)->FindClass(env, "java/lang/String");
+    if (string == NULL) return NULL; // NoClassDefFoundError pending
+    jobjectArray out = (*env)->NewObjectArray(env, (jsize)n, string, NULL);
+    (*env)->DeleteLocalRef(env, string);
     for (uint32_t i = 0; out != NULL && i < n; i++) {
         const char *code = tinyasr_lang(m, i);
         if (code == NULL) continue;
         jstring s = (*env)->NewStringUTF(env, code);
+        if (s == NULL) return NULL; // OutOfMemoryError pending
         (*env)->SetObjectArrayElement(env, out, (jsize)i, s);
         (*env)->DeleteLocalRef(env, s);
     }
@@ -135,7 +145,12 @@ JNIEXPORT jobjectArray JNICALL FN(langs)(JNIEnv *env, jclass cls, jlong handle) 
 JNIEXPORT jlong JNICALL FN(loadLid)(JNIEnv *env, jclass cls, jstring lidPath, jstring vadPath, jobjectArray errOut) {
     (void)cls;
     const char *lidp = (*env)->GetStringUTFChars(env, lidPath, NULL);
+    if (lidp == NULL) return 0; // OutOfMemoryError pending
     const char *vadp = (*env)->GetStringUTFChars(env, vadPath, NULL);
+    if (vadp == NULL) {
+        (*env)->ReleaseStringUTFChars(env, lidPath, lidp);
+        return 0;
+    }
     size_t lid_len = 0, vad_len = 0;
     uint8_t *lid = read_file(lidp, &lid_len);
     uint8_t *vad = read_file(vadp, &vad_len);
@@ -175,6 +190,10 @@ JNIEXPORT jlong JNICALL FN(speechSamples)(JNIEnv *env, jclass cls, jlong m, jflo
     float *out = malloc(sizeof(float) * (size_t)(n > 0 ? n : 1));
     if (out == NULL) return -1;
     jfloat *audio = (*env)->GetFloatArrayElements(env, pcm, NULL);
+    if (audio == NULL) { // OutOfMemoryError pending
+        free(out);
+        return -1;
+    }
     int64_t r = tinylid_speech((const TinylidModel *)(intptr_t)m, audio, (size_t)n, out);
     (*env)->ReleaseFloatArrayElements(env, pcm, audio, JNI_ABORT);
     free(out);
@@ -187,7 +206,12 @@ JNIEXPORT jstring JNICALL FN(detect)(JNIEnv *env, jclass cls, jlong m, jfloatArr
     (void)cls;
     jsize n = (*env)->GetArrayLength(env, pcm);
     const char *cand = (*env)->GetStringUTFChars(env, candidates, NULL);
+    if (cand == NULL) return NULL; // OutOfMemoryError pending
     jfloat *audio = (*env)->GetFloatArrayElements(env, pcm, NULL);
+    if (audio == NULL) {
+        (*env)->ReleaseStringUTFChars(env, candidates, cand);
+        return NULL;
+    }
     char lang[32] = {0};
     float p = 0;
     int32_t r = tinylid_detect((const TinylidModel *)(intptr_t)m, audio, (size_t)n, cand, lang, sizeof lang, &p);
@@ -200,12 +224,15 @@ JNIEXPORT jstring JNICALL FN(detect)(JNIEnv *env, jclass cls, jlong m, jfloatArr
     return r == 1 ? (*env)->NewStringUTF(env, lang) : NULL;
 }
 
-// The pieces (JSON arrays of {"text","start","end","join"?}) tinyasr_file_next gives for one whole recording,
-// or NULL with the reason in errOut[0].
-JNIEXPORT jobjectArray JNICALL FN(transcribe)(JNIEnv *env, jclass cls, jlong m, jstring lang, jint beam,
-                                              jfloatArray pcm, jobjectArray errOut) {
+// The pieces (JSON arrays of {"text","start","end","join"?}) tinyasr_file_next gives for one whole recording, joined
+// into one UTF-8 byte array with a '\n' after each piece (JSON text has no raw newline), or NULL with the reason in
+// errOut[0]. Built natively in one buffer: no Java object per piece, so a long recording can't fill the local
+// reference table. Bytes rather than a jstring because JNI strings are modified UTF-8 and the text may hold any code point.
+JNIEXPORT jbyteArray JNICALL FN(transcribe)(JNIEnv *env, jclass cls, jlong m, jstring lang, jint beam,
+                                            jfloatArray pcm, jobjectArray errOut) {
     (void)cls;
     const char *code = (*env)->GetStringUTFChars(env, lang, NULL);
+    if (code == NULL) return NULL; // OutOfMemoryError pending
     char err[512] = {0};
     tinyasr_file *f = tinyasr_file_new((const tinyasr_models *)(intptr_t)m, code, (uint32_t)(beam < 0 ? 0 : beam),
                                        err, sizeof err);
@@ -214,42 +241,46 @@ JNIEXPORT jobjectArray JNICALL FN(transcribe)(JNIEnv *env, jclass cls, jlong m, 
         set_err(env, errOut, err[0] ? err : "tinyasr_file_new failed");
         return NULL;
     }
-    // Pieces are collected as Java strings (tinyasr_file_next's string is valid until the next call).
-    jsize cap = 16, count = 0;
-    jstring *pieces = malloc(sizeof(jstring) * (size_t)cap);
     jsize n = (*env)->GetArrayLength(env, pcm);
     jfloat *audio = (*env)->GetFloatArrayElements(env, pcm, NULL);
-    for (int pass = 0; pass < 2 && pieces != NULL; pass++) {
+    if (audio == NULL) {
+        tinyasr_file_free(f);
+        return NULL; // OutOfMemoryError pending
+    }
+    // tinyasr_file_next's string is valid until the next call, so each piece is copied into `buf` at once.
+    size_t cap = 1024, len = 0;
+    char *buf = malloc(cap);
+    int ok = buf != NULL;
+    for (int pass = 0; pass < 2 && ok; pass++) {
         if (pass == 0) tinyasr_file_push(f, audio, (size_t)n);
         else tinyasr_file_finish(f);
         const char *json;
-        while (pieces != NULL && (json = tinyasr_file_next(f)) != NULL) {
-            if (count == cap) {
-                cap *= 2;
-                jstring *grown = realloc(pieces, sizeof(jstring) * (size_t)cap);
+        while (ok && (json = tinyasr_file_next(f)) != NULL) {
+            size_t k = strlen(json);
+            if (len + k + 1 > cap) {
+                size_t want = cap;
+                while (want < len + k + 1) want *= 2;
+                char *grown = realloc(buf, want);
                 if (grown == NULL) {
-                    for (jsize i = 0; i < count; i++) (*env)->DeleteLocalRef(env, pieces[i]);
-                    free(pieces);
-                    pieces = NULL;
+                    ok = 0;
                     break;
                 }
-                pieces = grown;
+                buf = grown;
+                cap = want;
             }
-            if ((*env)->EnsureLocalCapacity(env, 2) != 0) break;
-            pieces[count++] = (*env)->NewStringUTF(env, json);
+            memcpy(buf + len, json, k);
+            len += k;
+            buf[len++] = '\n';
         }
     }
     (*env)->ReleaseFloatArrayElements(env, pcm, audio, JNI_ABORT);
     tinyasr_file_free(f);
-    if (pieces == NULL) {
+    jbyteArray out = NULL;
+    if (!ok) {
         set_err(env, errOut, "out of memory");
-        return NULL;
+    } else if ((out = (*env)->NewByteArray(env, (jsize)len)) != NULL) {
+        (*env)->SetByteArrayRegion(env, out, 0, (jsize)len, (const jbyte *)buf);
     }
-    jobjectArray out = (*env)->NewObjectArray(env, count, (*env)->FindClass(env, "java/lang/String"), NULL);
-    for (jsize i = 0; i < count; i++) {
-        if (out != NULL) (*env)->SetObjectArrayElement(env, out, i, pieces[i]);
-        (*env)->DeleteLocalRef(env, pieces[i]);
-    }
-    free(pieces);
+    free(buf);
     return out;
 }
