@@ -33,7 +33,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n io.github.bookcaseballpen.vibecodingbuddy/.MainActivity
 ```
 
-检查页面中央是否显示 Vibe Coding Buddy。
+检查页面顶部是否显示 Vibe Coding Buddy 和 TinyASR 调试说明。没有先构建原生库时 APK 照样能构建，点“运行识别测试”会报 `LIBRARY` 错误；没有推送测试音频时按钮不可用。
 
 ## 语音模型（TinyASR）
 
@@ -46,6 +46,35 @@ python -I scripts/test_tinyasr_fetch.py       # 脚本测试（不联网）
 ```
 
 哈希、大小不符或缓存文件被改动时，脚本报错并以非零退出码结束，不会悄悄覆盖。
+
+## Android 原生库（TinyASR）
+
+`scripts/tinyasr_android_build.py` 从固定源码编出 `arm64-v8a` 的 `libtinyasr.so`（C API，feature `c-api`，release）和 JNI 封装 `libtinyasr_jni.so`（源码 `android/app/src/main/cpp/tinyasr_jni.c`），放进被 git 忽略的 `android/app/src/main/jniLibs/arm64-v8a/`，Gradle 直接打包。不安装 Rust、不改 PATH、不用 rustup：固定版本的工具链按固定 URL 下载，逐个校验 SHA-256 后放在被忽略的 `third_party/tinyasr/cache/android/`。需要 Python 3（只用标准库）和 Android NDK 28.2.13676358（`ANDROID_HOME` 下的 `ndk/28.2.13676358`，或设 `ANDROID_NDK_HOME`、传 `--ndk`）。目前只支持 Windows x64 主机。
+
+```powershell
+python -I scripts/tinyasr_android_build.py fetch    # 联网：下载并校验 Rust 和 TinyASR 源码（约 130 MB，解包后约 0.7 GB）
+python -I scripts/tinyasr_android_build.py build    # 离线：cargo --offline 构建，再用 NDK clang 编 JNI
+python -I scripts/tinyasr_android_build.py verify   # 离线：只核对缓存
+python -I scripts/test_tinyasr_android_build.py     # 脚本测试（不联网）
+```
+
+固定的下载（URL 与 SHA-256 都写在脚本里）：
+
+| 下载 | SHA-256 |
+|---|---|
+| `https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-pc-windows-gnullvm.tar.xz` | `d559b91431082b8a85b37962b3d21c65cc61ae06408ada69f8d1bd9ca75efc7f` |
+| `https://static.rust-lang.org/dist/2026-12-24/cargo-1.101.0-x86_64-pc-windows-gnullvm.tar.xz` | `68b1137b0fb4af8e3f59e3b04c70a2a399cba65d22f3876b5b0af47c59e10c86` |
+| `https://static.rust-lang.org/dist/2026-12-24/rust-std-1.101.0-aarch64-linux-android.tar.xz` | `6ab270a5352bf2eeeda50cb0071251e311f9c53f44614b13e85c91e1b55bef71` |
+| `https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/<文件>`，24 个源码文件 | 每个文件的哈希见脚本 `TINYASR_SOURCES` |
+
+Rust 的三个哈希取自 `https://static.rust-lang.org/dist/2026-12-24/channel-rust-stable.toml` 的 `xz_hash`（该清单自身的 SHA-256 为 `b750ac42a1da37e4f7cb272b27926dccfd7832a5c502ec5706a4bb9c6e1f441f`）。主机用 `x86_64-pc-windows-gnullvm`，不需要 MSVC；TinyASR 没有 build script 和过程宏，不为主机链接任何东西，所以不下载主机标准库。
+
+- **依赖**：固定提交的 `Cargo.toml` 中 `[dependencies]` 为空（文件本身按哈希固定），没有要 vendor 的 crate，`cargo --offline` 只需源码。将来若上游加了依赖，要在 `fetch` 里加 `cargo vendor` 并固定 `Cargo.lock`。
+- **链接**：rustc 以 NDK 的 `clang`（`--target=aarch64-linux-android29`）为链接器；两个库都加 `-z max-page-size=16384`，脚本检查每个 LOAD 段按 16 KiB 对齐，并去除符号、固定 soname、把构建目录从路径中去掉。
+- **可复现**：在两个不同目录各构建一次，`libtinyasr.so` 逐字节相同，其 SHA-256 固定在脚本 `LIB_SHA256`（`2f97de5e…`）；构建结果不同就拒绝。JNI 封装是本仓库的源码，只打印哈希。
+- `fetch` 之后，没有网络也能随时 `build`。缓存里保留了校验过的压缩包（`downloads/`），解包失败不必重新下载。
+
+真机测试做法和结果见 [docs/benchmarks/2027-01-mi11lite.md](benchmarks/2027-01-mi11lite.md)。
 
 ## Windows
 

@@ -19,6 +19,10 @@ android {
         }
     }
 
+    // libtinyasr.so and libtinyasr_jni.so come prebuilt from scripts/tinyasr_android_build.py into
+    // src/main/jniLibs/arm64-v8a (git-ignored; already stripped, linked for 16 KiB pages). They are stored
+    // uncompressed and page-aligned in the APK and loaded from there (no extraction on install).
+
     buildFeatures {
         compose = true
     }
@@ -27,4 +31,8 @@ android {
 dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3:1.4.0")
+
+    testImplementation("junit:junit:4.13.2")
+    // The real org.json for JVM tests (android.jar's copy only has stubs that throw).
+    testImplementation("org.json:json:20250517")
 }

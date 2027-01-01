@@ -28,6 +28,16 @@ The full Apache License 2.0 text is at https://www.apache.org/licenses/LICENSE-2
 upstream repository at the pinned commit. Copy it next to any binary that bundles the models or the library.
 The upstream repository has no separate `NOTICE` file at that commit **[verified]**.
 
+The Android library `libtinyasr.so` is built from this source by `scripts/tinyasr_android_build.py` (not stored in
+this repository either). It contains compiled code of TinyASR and of the Rust standard library (below).
+
+## Rust standard library (compiled into libtinyasr.so)
+
+- Project: Rust, https://github.com/rust-lang/rust, version 1.101.0 (`rust-std-1.101.0-aarch64-linux-android`, SHA-256
+  in `scripts/tinyasr_android_build.py`).
+- License: MIT or Apache License 2.0, at the user's choice **[reported]**: this is what the Rust project states for its
+  standard library; its `COPYRIGHT` and license files were not read for this notice. Check them before a public release.
+
 ## YODAS v3 (training data of the TinyASR models)
 
 - Dataset: YODAS v3, ESPnet, https://huggingface.co/datasets/espnet/yodas3
