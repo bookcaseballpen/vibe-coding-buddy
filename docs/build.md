@@ -4,15 +4,17 @@
 
 ## Android
 
-准备 JDK 17 或 21、Gradle 9.8.1、Android SDK Platform 36、Build Tools 36.0.0 和 Platform Tools。设置 `JAVA_HOME` 和 `ANDROID_HOME`，把 Gradle 与 Platform Tools 加入 PATH。项目使用系统安装的 Gradle。
+准备 JDK 17 或 21、Android SDK Platform 36、Build Tools 36.0.0 和 Platform Tools。设置 `JAVA_HOME` 和 `ANDROID_HOME`，把 Platform Tools 加入 PATH。无需另装 Gradle：仓库自带 Gradle wrapper（`android/gradlew`、`android/gradlew.bat`，固定 Gradle 9.8.1 并校验发行包 SHA-256），首次运行会自动下载。
 
 Android Gradle Plugin 9.4.1 内置 Kotlin 支持。Compose 编译器插件版本为 2.4.21。最低系统版本为 Android 10（API 29），首版原生库限定为 `arm64-v8a`。
 
 `applicationId` 暂用 `io.github.bookcaseballpen.vibecodingbuddy`，待定，正式发布前确认。
 
 ```powershell
-gradle -p android :app:assembleDebug
+android/gradlew.bat -p android :app:assembleDebug
 ```
+
+macOS 和 Linux 用 `android/gradlew -p android :app:assembleDebug`。以上组合（AGP 9.4.1、Kotlin 2.4.21、Gradle 9.8.1）已联网构建成功。
 
 在启用 USB 调试并已授权的 arm64 手机上安装和启动。
 
@@ -22,6 +24,18 @@ adb shell am start -n io.github.bookcaseballpen.vibecodingbuddy/.MainActivity
 ```
 
 检查页面中央是否显示 Vibe Coding Buddy。
+
+## 语音模型（TinyASR）
+
+版本、四个资源的下载地址、大小和 SHA-256 锁定在 `third_party/tinyasr/manifest.json`，署名和许可见 `THIRD-PARTY-NOTICES.md`。模型文件不进仓库，下载到被 git 忽略的 `third_party/tinyasr/cache/`。需要 Python 3（只用标准库）。
+
+```powershell
+python -I scripts/tinyasr_fetch.py            # 下载缺少的文件并校验，约 125 MB
+python -I scripts/tinyasr_fetch.py --verify   # 只校验缓存，不联网
+python -I scripts/test_tinyasr_fetch.py       # 脚本测试（不联网）
+```
+
+哈希、大小不符或缓存文件被改动时，脚本报错并以非零退出码结束，不会悄悄覆盖。
 
 ## Windows
 
