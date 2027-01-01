@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">Vibe Coding Buddy</string>
+    <string name="bench_hint">TinyASR 调试：%1$d 段测试音频（files/bench/clips）</string>
+    <string name="bench_run">运行识别测试（2 线程大核 / 4 线程）</string>
+    <string name="bench_running">正在识别…</string>
 </resources>

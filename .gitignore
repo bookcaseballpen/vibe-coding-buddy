@@ -60,3 +60,9 @@ third_party/tinyasr/cache/
 *.gguf
 *.wav
 __pycache__/
+
+# TinyASR native libraries (built by scripts/tinyasr_android_build.py) and benchmark output
+*.so
+*.a
+android/app/src/main/jniLibs/
+*.jsonl
