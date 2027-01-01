@@ -48,14 +48,15 @@ secrets.json
 *.pfx
 *.p12
 
-# Models and local recordings
-models/
+# Models (downloaded by scripts/tinyasr_fetch.py) and local recordings
+third_party/tinyasr/cache/
+/models/
 *.tzf
 *.onnx
-*.bin
 *.tflite
 *.safetensors
 *.pt
 *.pth
 *.gguf
 *.wav
+__pycache__/
