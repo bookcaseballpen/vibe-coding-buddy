@@ -1,8 +1,0 @@
-{
-  "name": "vibe-coding-buddy",
-  "private": true,
-  "scripts": {
-    "test": "python -I scripts/test_tinyasr_fetch.py && python -I scripts/test_repository.py",
-    "typecheck": "python -I scripts/check_manifests.py"
-  }
-}
